@@ -71,7 +71,7 @@ Scanning hub key for the simulator: `hub_demo_key_lucknow`.
 
 ### Connecting the React frontend
 
-Start the frontend with `VITE_API_URL=http://localhost:8080/api` (Docker) or `http://localhost:4000/api` (`npm start`). CORS allows `http://localhost:5173` (`CORS_ORIGIN`).
+Start the frontend with `VITE_API_URL=http://localhost:8080/api` (Docker) or `http://localhost:4000/api` (`npm start`). CORS allows `https://parikshahub-sage.vercel.app` (`CORS_ORIGIN`).
 
 ## Architecture
 
