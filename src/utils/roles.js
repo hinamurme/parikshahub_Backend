@@ -1,0 +1,28 @@
+// Role codes used in JWTs and role checks.
+const ROLES = Object.freeze({
+  SUPER_ADMIN: "SUPER_ADMIN",
+  CANDIDATE: "CANDIDATE",
+  EXAM_CONTROLLER: "EXAM_CONTROLLER",
+  FINANCE_OFFICER: "FINANCE_OFFICER",
+  SCANNING_OPERATOR: "SCANNING_OPERATOR",
+  EVALUATOR: "EVALUATOR",
+  RESULT_OFFICER: "RESULT_OFFICER",
+  NOTIFICATION_OFFICER: "NOTIFICATION_OFFICER",
+  DEPARTMENT_OFFICER: "DEPARTMENT_OFFICER",
+  CENTRE_MANAGER: "CENTRE_MANAGER",
+});
+
+const ROLE_NAMES = Object.freeze({
+  SUPER_ADMIN: "Super Admin",
+  CANDIDATE: "Candidate",
+  EXAM_CONTROLLER: "Exam Controller",
+  FINANCE_OFFICER: "Finance Officer",
+  SCANNING_OPERATOR: "Scanning Operator",
+  EVALUATOR: "Evaluator",
+  RESULT_OFFICER: "Result Officer",
+  NOTIFICATION_OFFICER: "Notification Officer",
+  DEPARTMENT_OFFICER: "Department Officer",
+  CENTRE_MANAGER: "Centre Manager",
+});
+
+module.exports = { ROLES, ROLE_NAMES };

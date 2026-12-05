@@ -1,0 +1,57 @@
+{
+  "name": "parikshahub-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ParikshaHub recruitment examination platform - backend services",
+  "main": "src/app.js",
+  "engines": {
+    "node": ">=20.12"
+  },
+  "scripts": {
+    "start": "node src/app.js",
+    "dev": "node --watch src/app.js",
+    "start:application": "node src/services/application-service/server.js",
+    "start:payment": "node src/services/payment-service/server.js",
+    "start:exam": "node src/services/exam-service/server.js",
+    "start:admit-card": "node src/services/admit-card-service/server.js",
+    "start:scanning": "node src/services/scanning-service/server.js",
+    "start:scoring": "node src/services/scoring-service/server.js",
+    "start:result": "node src/services/result-service/server.js",
+    "start:notification": "node src/services/notification-service/server.js",
+    "start:department": "node src/services/department-service/server.js",
+    "worker:admit-card": "node src/workers/admitCardWorker.js",
+    "worker:scoring": "node src/workers/scoringWorker.js",
+    "worker:notification": "node src/workers/notificationWorker.js",
+    "worker:department": "node src/workers/departmentDeliveryWorker.js",
+    "sim:payment": "node src/simulators/paymentSimulator.js",
+    "sim:sms": "node src/simulators/smsSimulator.js",
+    "sim:whatsapp": "node src/simulators/whatsappSimulator.js",
+    "sim:department": "node src/simulators/departmentSimulator.js",
+    "db:migrate": "prisma migrate deploy",
+    "db:seed": "node prisma/seed.js",
+    "prisma:generate": "prisma generate",
+    "test": "node --require ./tests/helpers/setup.js --test --test-concurrency=1 tests/",
+    "test:unit": "node --require ./tests/helpers/setup.js --test tests/unit/ tests/ownership.test.js",
+    "scenario": "node scripts/scenarioRunner.js",
+    "docs:permissions": "node scripts/permissionsMatrix.js",
+    "test:property": "node --require ./tests/helpers/setup.js --test --test-concurrency=1 tests/property/",
+    "test:rbac": "node --require ./tests/helpers/setup.js --test tests/rbac.test.js"
+  },
+  "prisma": {
+    "seed": "node prisma/seed.js"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.19.3",
+    "amqplib": "^2.4.3",
+    "bcryptjs": "^3.0.3",
+    "express": "^5.3.0",
+    "ioredis": "^6.1.1",
+    "jsonwebtoken": "^9.0.3",
+    "minio": "^8.0.7",
+    "multer": "^2.5.0",
+    "pdfkit": "^0.21.0",
+    "prisma": "^6.19.3",
+    "qrcode": "^1.5.4",
+    "zod": "^4.6.7"
+  }
+}

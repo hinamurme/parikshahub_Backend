@@ -1,0 +1,601 @@
+openapi: 3.1.0
+info:
+  title: ParikshaHub API
+  version: 1.0.0
+  description: |
+    Government recruitment examination platform. Nine independent services sit
+    behind one gateway (`http://localhost:8080` in Docker, `http://localhost:4000`
+    for `npm start`). Each path prefix belongs to exactly one service.
+
+    **Authentication** - `Authorization: Bearer <JWT>` from `POST /api/auth/login`.
+    The token carries the user's roles (`SUPER_ADMIN` passes every role check),
+    `candidateId` for candidates and `scopes` for scoped roles
+    (`DEPARTMENT_OFFICER` -> department id, `CENTRE_MANAGER` -> centre code).
+    Scanning hubs may use `X-Hub-Key` instead. Gateway / vendor callbacks are
+    authenticated by HMAC signatures.
+
+    **Responses** - success: `{ "success": true, "data": ... }`;
+    error: `{ "success": false, "error": { "code", "message", "details" } }`.
+    Every response carries `X-Correlation-Id` (send your own to trace a request
+    through all services and events).
+
+    **Idempotency** - `POST /api/payments/{id}/attempts` requires an
+    `Idempotency-Key` header; scanning uploads are idempotent per
+    (batch, sequence); callbacks and receipts are de-duplicated by event/message id.
+servers:
+  - url: http://localhost:8080
+    description: Docker Compose gateway
+  - url: http://localhost:4000
+    description: npm start (all services in one process)
+
+tags:
+  - { name: Auth, description: application-service }
+  - { name: Candidates, description: application-service }
+  - { name: Applications, description: application-service }
+  - { name: Payments, description: payment-service }
+  - { name: Exams, description: exam-service (exams, districts, centres, allocation, scribes) }
+  - { name: Admit cards, description: admit-card-service }
+  - { name: Scanning, description: scanning-service }
+  - { name: Scoring, description: scoring-service }
+  - { name: Results, description: result-service }
+  - { name: Notifications, description: notification-service }
+  - { name: Departments, description: department-service }
+
+security:
+  - bearer: []
+
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, bearerFormat: JWT }
+    hubKey: { type: apiKey, in: header, name: X-Hub-Key, description: Scanning hub API key (returned once at hub registration) }
+    gatewaySignature: { type: apiKey, in: header, name: X-Gateway-Signature, description: "hex HMAC-SHA256(PAYMENT_GATEWAY_SECRET, raw body)" }
+    vendorSignature: { type: apiKey, in: header, name: X-Vendor-Signature, description: "hex HMAC-SHA256(VENDOR_WEBHOOK_SECRET, raw body)" }
+
+  parameters:
+    id: { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    examId: { name: examId, in: path, required: true, schema: { type: string, format: uuid } }
+    page: { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+    pageSize: { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+    idempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string, pattern: "^[A-Za-z0-9_-]{8,64}$" } }
+
+  responses:
+    OK: { description: Success, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+    Created: { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Success" } } } }
+    BadRequest: { description: Validation error, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Unauthorized: { description: Missing or invalid credentials, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Forbidden: { description: Role or scope not allowed, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    NotFound: { description: Not found, content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Conflict: { description: Conflicts with the current state (duplicate, already done, ...), content: { application/json: { schema: { $ref: "#/components/schemas/Error" } } } }
+    Pdf: { description: PDF file, content: { application/pdf: { schema: { type: string, format: binary } } } }
+
+  schemas:
+    Success:
+      type: object
+      properties: { success: { const: true }, data: {} }
+    Error:
+      type: object
+      properties:
+        success: { const: false }
+        error:
+          type: object
+          properties:
+            code: { type: string, examples: [VALIDATION_ERROR, UNAUTHORIZED, FORBIDDEN, NOT_FOUND, CONFLICT, RATE_LIMITED, INTERNAL_ERROR] }
+            message: { type: string }
+            details: {}
+    Page:
+      type: object
+      properties: { items: { type: array, items: {} }, total: { type: integer }, page: { type: integer }, pageSize: { type: integer } }
+    Phone: { type: string, pattern: "^[6-9]\\d{9}$" }
+    Category: { type: string, enum: [UR, OBC, SC, ST, EWS] }
+    Option: { type: string, enum: [A, B, C, D] }
+    Reason:
+      type: object
+      required: [reason]
+      properties: { reason: { type: string, minLength: 5, maxLength: 300 } }
+    Register:
+      type: object
+      required: [fullName, phone, password, dateOfBirth, gender, category]
+      properties:
+        fullName: { type: string }
+        fatherName: { type: string }
+        phone: { $ref: "#/components/schemas/Phone" }
+        email: { type: string, format: email }
+        password: { type: string, minLength: 8, description: needs an uppercase letter and a digit }
+        dateOfBirth: { type: string, format: date }
+        gender: { type: string, enum: [MALE, FEMALE, OTHER] }
+        category: { $ref: "#/components/schemas/Category" }
+        isPwd: { type: boolean, default: false }
+        disabilityType: { type: string }
+    Preferences:
+      type: array
+      minItems: 3
+      maxItems: 3
+      uniqueItems: true
+      items: { type: string, description: district code }
+    Vacancies:
+      type: object
+      additionalProperties: false
+      properties: { UR: { type: integer }, OBC: { type: integer }, SC: { type: integer }, ST: { type: integer }, EWS: { type: integer } }
+    Question:
+      type: object
+      required: [questionNumber]
+      properties:
+        questionNumber: { type: integer, minimum: 1 }
+        correctOptions: { type: array, items: { $ref: "#/components/schemas/Option" }, description: any listed option scores +1 }
+        isDropped: { type: boolean, default: false, description: "+1 for every candidate" }
+    OmrResponses:
+      type: object
+      description: 'Question number -> marked options. "" = blank, two or more letters = multiple marks (scored as wrong).'
+      additionalProperties: { type: string, pattern: "^[A-D]{0,4}$" }
+      examples: [{ "1": "A", "2": "", "3": "BC" }]
+
+paths:
+  # ───────────────────────────── application-service ─────────────────────────────
+  /api/auth/register:
+    post:
+      tags: [Auth]
+      summary: Register a candidate (sends an OTP by SMS; `devOtp` is returned only when EXPOSE_DEV_OTP=true)
+      security: []
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Register" } } } }
+      responses: { "201": { $ref: "#/components/responses/Created" }, "400": { $ref: "#/components/responses/BadRequest" }, "409": { $ref: "#/components/responses/Conflict" } }
+  /api/auth/login:
+    post:
+      tags: [Auth]
+      summary: Log in with phone or email; returns a JWT (5 failures per 15 min lock the login)
+      security: []
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [login, password], properties: { login: { type: string }, password: { type: string } } } } } }
+      responses: { "200": { $ref: "#/components/responses/OK" }, "401": { $ref: "#/components/responses/Unauthorized" }, "429": { description: Too many attempts } }
+  /api/auth/otp/request:
+    post:
+      tags: [Auth]
+      summary: Request an OTP (max 3 per 10 minutes per phone)
+      security: []
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [phone], properties: { phone: { $ref: "#/components/schemas/Phone" }, purpose: { type: string, enum: [PHONE_VERIFICATION, PASSWORD_RESET] } } } } } }
+      responses: { "200": { $ref: "#/components/responses/OK" }, "429": { description: Too many requests } }
+  /api/auth/otp/verify:
+    post:
+      tags: [Auth]
+      summary: Verify the phone number with an OTP (5 wrong attempts invalidate it)
+      security: []
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [phone, code], properties: { phone: { $ref: "#/components/schemas/Phone" }, code: { type: string, pattern: "^\\d{6}$" } } } } } }
+      responses: { "200": { $ref: "#/components/responses/OK" }, "400": { $ref: "#/components/responses/BadRequest" } }
+  /api/auth/password/reset:
+    post:
+      tags: [Auth]
+      summary: Reset password with a PASSWORD_RESET OTP
+      security: []
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [phone, code, newPassword], properties: { phone: { type: string }, code: { type: string }, newPassword: { type: string } } } } } }
+      responses: { "200": { $ref: "#/components/responses/OK" }, "400": { $ref: "#/components/responses/BadRequest" } }
+  /api/auth/me:
+    get: { tags: [Auth], summary: "Current user with roles and permissions", responses: { "200": { $ref: "#/components/responses/OK" }, "401": { $ref: "#/components/responses/Unauthorized" } } }
+  /api/auth/staff:
+    post:
+      tags: [Auth]
+      summary: Create a staff user (Super Admin). `scopeId` = department id or centre code for scoped roles
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [fullName, phone, email, password, roles], properties: { fullName: { type: string }, phone: { type: string }, email: { type: string }, password: { type: string }, roles: { type: array, items: { type: string } }, scopeId: { type: string } } } } } }
+      responses: { "201": { $ref: "#/components/responses/Created" }, "403": { $ref: "#/components/responses/Forbidden" } }
+
+  /api/candidates/me:
+    get: { tags: [Candidates], summary: "Own profile (documents as metadata only)", responses: { "200": { $ref: "#/components/responses/OK" } } }
+    patch:
+      tags: [Candidates]
+      summary: Update fatherName / email / disabilityType
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { fatherName: { type: string }, email: { type: string }, disabilityType: { type: string } } } } } }
+      responses: { "200": { $ref: "#/components/responses/OK" } }
+  /api/candidates/me/address:
+    put:
+      tags: [Candidates]
+      summary: Save address
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [line1, city, districtCode, state, pincode], properties: { line1: { type: string }, line2: { type: string }, city: { type: string }, districtCode: { type: string }, state: { type: string }, pincode: { type: string, pattern: "^\\d{6}$" } } } } } }
+      responses: { "200": { $ref: "#/components/responses/OK" } }
+  /api/candidates/me/photo:
+    post:
+      tags: [Candidates]
+      summary: Upload photograph (JPEG/PNG, max 500 KB; type checked from file bytes)
+      requestBody: { required: true, content: { multipart/form-data: { schema: { type: object, properties: { file: { type: string, format: binary } } } } } }
+      responses: { "201": { $ref: "#/components/responses/Created" }, "400": { $ref: "#/components/responses/BadRequest" }, "413": { description: File too large } }
+  /api/candidates/me/documents/{type}:
+    parameters: [{ name: type, in: path, required: true, schema: { type: string, enum: [ID_PROOF, EDUCATION_CERTIFICATE, CATEGORY_CERTIFICATE, DISABILITY_CERTIFICATE, SIGNATURE] } }]
+    post:
+      tags: [Candidates]
+      summary: Upload a document (PDF/JPEG/PNG, max 2 MB); replaces an earlier one of the same type
+      requestBody: { required: true, content: { multipart/form-data: { schema: { type: object, properties: { file: { type: string, format: binary } } } } } }
+      responses: { "201": { $ref: "#/components/responses/Created" } }
+    get: { tags: [Candidates], summary: "Download own document (never exposed by URL)", responses: { "200": { description: File }, "404": { $ref: "#/components/responses/NotFound" } } }
+  /api/candidates/me/history:
+    get: { tags: [Candidates], summary: "Audit trail of the candidate's profile and applications", responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/candidates:
+    get:
+      tags: [Candidates]
+      summary: List candidates (Exam Controller; phone numbers masked)
+      parameters: [{ $ref: "#/components/parameters/page" }, { $ref: "#/components/parameters/pageSize" }, { name: search, in: query, schema: { type: string } }]
+      responses: { "200": { $ref: "#/components/responses/OK" } }
+  /api/candidates/{id}:
+    get: { tags: [Candidates], summary: "Candidate profile (Exam Controller)", parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+
+  /api/applications:
+    post:
+      tags: [Applications]
+      summary: Create a draft application with exactly three district preferences
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [examId, preferences], properties: { examId: { type: string, format: uuid }, preferences: { $ref: "#/components/schemas/Preferences" }, needsScribe: { type: boolean }, needsGroundFloor: { type: boolean } } } } } }
+      responses: { "201": { $ref: "#/components/responses/Created" }, "409": { $ref: "#/components/responses/Conflict" } }
+    get:
+      tags: [Applications]
+      summary: List applications (Exam Controller, Finance Officer)
+      parameters: [{ $ref: "#/components/parameters/page" }, { $ref: "#/components/parameters/pageSize" }, { name: examId, in: query, schema: { type: string } }, { name: status, in: query, schema: { type: string } }]
+      responses: { "200": { $ref: "#/components/responses/OK" } }
+  /api/applications/me:
+    get: { tags: [Applications], summary: "Own applications", responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/applications/{id}/preferences:
+    put:
+      tags: [Applications]
+      summary: Change preferences (draft only)
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { preferences: { $ref: "#/components/schemas/Preferences" } } } } } }
+      responses: { "200": { $ref: "#/components/responses/OK" }, "409": { $ref: "#/components/responses/Conflict" } }
+  /api/applications/{id}/submit:
+    post:
+      tags: [Applications]
+      summary: Submit. Requires verified phone, photo, address, ID proof (+ category / disability certificate). Emits application.submitted
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      responses: { "200": { $ref: "#/components/responses/OK" }, "409": { $ref: "#/components/responses/Conflict" }, "422": { description: Profile incomplete (details.missing) } }
+  /api/applications/{id}/status:
+    get: { tags: [Applications], summary: "Status: DRAFT, SUBMITTED, PAID, FEE_WAIVED, SEAT_ALLOCATED, ADMIT_CARD_ISSUED", parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/applications/{id}:
+    get: { tags: [Applications], summary: "Application (owner or staff)", parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { $ref: "#/components/responses/OK" }, "403": { $ref: "#/components/responses/Forbidden" } } }
+
+  # ───────────────────────────── payment-service ─────────────────────────────
+  /api/payments/me:
+    get: { tags: [Payments], summary: "Own payments (one per application / objection)", responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/payments/{id}/attempts:
+    post:
+      tags: [Payments]
+      summary: Start paying. Same Idempotency-Key = same attempt; an open attempt is resumed; a paid payment returns 409
+      parameters: [{ $ref: "#/components/parameters/id" }, { $ref: "#/components/parameters/idempotencyKey" }]
+      responses: { "201": { description: "Attempt { attemptId, orderId, status: PENDING|TIMED_OUT|FAILED, paymentUrl? }" }, "409": { $ref: "#/components/responses/Conflict" } }
+  /api/payments/{id}/status:
+    get: { tags: [Payments], summary: "Status; an unsettled attempt is checked with the gateway on the spot", parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/payments/{id}/receipt:
+    get: { tags: [Payments], summary: "Download a server-generated receipt (owner only)", parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { description: "PDF receipt" }, "403": { $ref: "#/components/responses/Forbidden" } } }
+  /api/payments/{id}:
+    get: { tags: [Payments], summary: "Payment with attempts, refunds and waiver (owner or Finance)", parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/payments/{id}/waiver:
+    post:
+      tags: [Payments]
+      summary: Grant a fee waiver (Finance Officer). Emits payment.succeeded with waived=true
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Reason" } } } }
+      responses: { "200": { $ref: "#/components/responses/OK" }, "409": { $ref: "#/components/responses/Conflict" } }
+  /api/payments/{id}/refunds:
+    post:
+      tags: [Payments]
+      summary: Manual refund (Finance Officer) - at most one per payment
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Reason" } } } }
+      responses: { "200": { $ref: "#/components/responses/OK" }, "409": { $ref: "#/components/responses/Conflict" } }
+  /api/payments:
+    get:
+      tags: [Payments]
+      summary: List payments (Finance Officer)
+      parameters: [{ $ref: "#/components/parameters/page" }, { $ref: "#/components/parameters/pageSize" }, { name: status, in: query, schema: { type: string, enum: [PENDING, SUCCEEDED, WAIVED, REFUNDED] } }, { name: purpose, in: query, schema: { type: string, enum: [APPLICATION_FEE, OBJECTION_FEE] } }]
+      responses: { "200": { $ref: "#/components/responses/OK" } }
+  /api/payments/refunds:
+    get: { tags: [Payments], summary: "List refunds (Finance Officer)", parameters: [{ $ref: "#/components/parameters/page" }, { $ref: "#/components/parameters/pageSize" }, { name: status, in: query, schema: { type: string } }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/payments/refunds/{id}/retry:
+    post: { tags: [Payments], summary: "Retry a failed or dead-letter refund (Finance Officer)", parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { $ref: "#/components/responses/OK" }, "409": { $ref: "#/components/responses/Conflict" } } }
+  /api/payments/attempts:
+    get: { tags: [Payments], summary: "List gateway attempts (Finance Officer)", parameters: [{ $ref: "#/components/parameters/page" }, { $ref: "#/components/parameters/pageSize" }, { name: status, in: query, schema: { type: string, enum: [PENDING, SUCCEEDED, FAILED, TIMED_OUT] } }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/payments/callbacks:
+    get: { tags: [Payments], summary: "Gateway callback log (Finance Officer)", parameters: [{ $ref: "#/components/parameters/page" }, { $ref: "#/components/parameters/pageSize" }, { name: status, in: query, schema: { type: string } }, { name: orderId, in: query, schema: { type: string } }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/payments/audit:
+    get: { tags: [Payments], summary: "Payment audit history (Finance Officer)", parameters: [{ $ref: "#/components/parameters/page" }, { $ref: "#/components/parameters/pageSize" }, { name: entityId, in: query, schema: { type: string, format: uuid } }, { name: action, in: query, schema: { type: string } }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/payments/reconcile:
+    post: { tags: [Payments], summary: "Reconcile now (also runs every 30 s): settle stale attempts from the gateway, push pending refunds", responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/payments/reports/ledger:
+    get: { tags: [Payments], summary: "Ledger check - payments whose net charges do not match their status", responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/payments/reports/summary:
+    get: { tags: [Payments], summary: "Finance dashboard metrics computed from payments, attempts and ledger transactions", responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/payments/callbacks/gateway:
+    post:
+      tags: [Payments]
+      summary: Payment gateway callback (signed). Duplicates, delays and races are applied exactly once
+      security: [{ gatewaySignature: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [eventId, orderId, status, amountPaise, currency], properties: { eventId: { type: string }, orderId: { type: string }, gatewayPaymentId: { type: string }, status: { type: string, enum: [SUCCESS, FAILED] }, amountPaise: { type: integer }, currency: { type: string, enum: [INR] } } } } } }
+      responses: { "200": { description: "outcome: APPLIED | ALREADY_APPLIED | DUPLICATE_EVENT | DUPLICATE_CHARGE_REFUNDED | ..." }, "400": { description: Bad signature } }
+
+  # ───────────────────────────── exam-service ─────────────────────────────
+  /api/exams:
+    get: { tags: [Exams], summary: "List exams with shifts (public, cached)", security: [], responses: { "200": { $ref: "#/components/responses/OK" } } }
+    post:
+      tags: [Exams]
+      summary: Create exam (Exam Controller)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [code, name, totalQuestions], properties: { code: { type: string }, name: { type: string }, totalQuestions: { type: integer }, allocationSeed: { type: integer } } } } } }
+      responses: { "201": { $ref: "#/components/responses/Created" } }
+  /api/exams/{id}:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    get: { tags: [Exams], summary: "Exam with shifts (public)", security: [], responses: { "200": { $ref: "#/components/responses/OK" } } }
+    patch:
+      tags: [Exams]
+      summary: Update name / status / allocationSeed
+      requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { name: { type: string }, status: { type: string, enum: [DRAFT, OPEN, CLOSED, ALLOCATED] }, allocationSeed: { type: integer } } } } } }
+      responses: { "200": { $ref: "#/components/responses/OK" } }
+  /api/exams/{id}/shifts:
+    post:
+      tags: [Exams]
+      summary: Add a shift
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [code, startsAt, endsAt], properties: { code: { type: string }, startsAt: { type: string, format: date-time }, endsAt: { type: string, format: date-time } } } } } }
+      responses: { "201": { $ref: "#/components/responses/Created" } }
+  /api/exams/{id}/allocations/run:
+    post:
+      tags: [Exams]
+      summary: Deterministic seat allocation for all eligible candidates (same input + seed = same result)
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody: { content: { application/json: { schema: { type: object, properties: { seed: { type: integer, description: defaults to the exam's allocationSeed } } } } } }
+      responses: { "200": { description: "{ seed, allocated, unallocated, byPreference }" }, "409": { $ref: "#/components/responses/Conflict" } }
+  /api/exams/{id}/allocations/summary:
+    get: { tags: [Exams], summary: "Counts by status and seats used per centre/shift", parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/exams/{id}/allocations:
+    get: { tags: [Exams], summary: "Allocations (paged)", parameters: [{ $ref: "#/components/parameters/id" }, { $ref: "#/components/parameters/page" }, { $ref: "#/components/parameters/pageSize" }, { name: status, in: query, schema: { type: string } }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/exams/{id}/scribes:
+    get: { tags: [Exams], summary: "Scribe requests of an exam", parameters: [{ $ref: "#/components/parameters/id" }, { name: status, in: query, schema: { type: string, enum: [REQUESTED, APPROVED, REJECTED] } }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/scribes/{id}:
+    patch:
+      tags: [Exams]
+      summary: Approve / reject a scribe requirement
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [status], properties: { status: { type: string, enum: [APPROVED, REJECTED] }, scribeName: { type: string }, scribeQualification: { type: string }, extraTimeMinutes: { type: integer } } } } } }
+      responses: { "200": { $ref: "#/components/responses/OK" } }
+  /api/districts:
+    get: { tags: [Exams], summary: "Districts (public, cached)", security: [], responses: { "200": { $ref: "#/components/responses/OK" } } }
+    post:
+      tags: [Exams]
+      summary: Create district
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [code, name, state], properties: { code: { type: string }, name: { type: string }, state: { type: string } } } } } }
+      responses: { "201": { $ref: "#/components/responses/Created" } }
+  /api/centres:
+    get: { tags: [Exams], summary: "Centres with capacities", parameters: [{ name: districtCode, in: query, schema: { type: string } }, { name: status, in: query, schema: { type: string, enum: [ACTIVE, CANCELLED] } }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+    post:
+      tags: [Exams]
+      summary: Create centre
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [code, name, address, districtCode], properties: { code: { type: string }, name: { type: string }, address: { type: string }, districtCode: { type: string } } } } } }
+      responses: { "201": { $ref: "#/components/responses/Created" } }
+  /api/centres/{id}:
+    get: { tags: [Exams], summary: "Centre", parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/centres/{id}/capacities:
+    put:
+      tags: [Exams]
+      summary: Set seats for a shift (cannot go below seats already allocated). Ground-floor seats are numbered first
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [shiftId, totalSeats, groundFloorSeats], properties: { shiftId: { type: string, format: uuid }, totalSeats: { type: integer }, groundFloorSeats: { type: integer } } } } } }
+      responses: { "200": { $ref: "#/components/responses/OK" }, "409": { $ref: "#/components/responses/Conflict" } }
+  /api/centres/{id}/cancel:
+    post:
+      tags: [Exams]
+      summary: Cancel a centre and re-seat its candidates (emits allocation.cancelled + allocation.completed)
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Reason" } } } }
+      responses: { "200": { $ref: "#/components/responses/OK" }, "409": { $ref: "#/components/responses/Conflict" } }
+  /api/centres/{id}/seating:
+    get: { tags: [Exams], summary: "Seating plan for a shift (Centre Manager - own centre only)", parameters: [{ $ref: "#/components/parameters/id" }, { name: shiftId, in: query, required: true, schema: { type: string, format: uuid } }], responses: { "200": { $ref: "#/components/responses/OK" }, "403": { $ref: "#/components/responses/Forbidden" } } }
+
+  # ───────────────────────────── admit-card-service ─────────────────────────────
+  /api/admit-cards/me:
+    get: { tags: [Admit cards], summary: "Own admit cards with generation status", responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/admit-cards/me/{id}/pdf:
+    get: { tags: [Admit cards], summary: "Download own current admit card", parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { $ref: "#/components/responses/Pdf" }, "409": { description: Not generated yet / invalidated } } }
+  /api/admit-cards/verify:
+    get: { tags: [Admit cards], summary: "Verify a QR token at the gate (Centre Manager). result: VALID, INVALID_SIGNATURE, NOT_FOUND, SUPERSEDED, INVALIDATED, NOT_GENERATED", parameters: [{ name: token, in: query, required: true, schema: { type: string } }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/admit-cards:
+    get: { tags: [Admit cards], summary: "List cards (Exam Controller)", parameters: [{ $ref: "#/components/parameters/page" }, { $ref: "#/components/parameters/pageSize" }, { name: examId, in: query, schema: { type: string } }, { name: status, in: query, schema: { type: string } }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/admit-cards/jobs/summary:
+    get: { tags: [Admit cards], summary: "Generation jobs by status", responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/admit-cards/jobs/retry-failed:
+    post: { tags: [Admit cards], summary: "Requeue FAILED generation jobs", responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/admit-cards/{id}/regenerate:
+    post: { tags: [Admit cards], summary: "New version with high priority; the previous one is invalidated", parameters: [{ $ref: "#/components/parameters/id" }], requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Reason" } } } }, responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/admit-cards/{id}/invalidate:
+    post: { tags: [Admit cards], summary: "Invalidate a card (emits admitcard.invalidated)", parameters: [{ $ref: "#/components/parameters/id" }], requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Reason" } } } }, responses: { "200": { $ref: "#/components/responses/OK" } } }
+
+  # ───────────────────────────── scanning-service ─────────────────────────────
+  /api/scanning/hubs:
+    post:
+      tags: [Scanning]
+      summary: Register a scanning hub (Super Admin). The API key is shown once
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [code, name, city], properties: { code: { type: string }, name: { type: string }, city: { type: string } } } } } }
+      responses: { "201": { $ref: "#/components/responses/Created" } }
+    get: { tags: [Scanning], summary: "List hubs (Scanning Operator)", responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/scanning/batches:
+    post:
+      tags: [Scanning]
+      summary: Create a batch. Same (hub, batchCode) + same manifest = 200 duplicate; different manifest = 409
+      security: [{ hubKey: [] }, { bearer: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [batchCode, examId, shiftId, expectedSheets, manifestSha256], properties: { hubId: { type: string, description: required for operators (JWT) }, batchCode: { type: string }, examId: { type: string }, shiftId: { type: string }, expectedSheets: { type: integer }, manifestSha256: { type: string } } } } } }
+      responses: { "201": { description: New batch }, "200": { description: "Duplicate (data.duplicate = true)" }, "409": { $ref: "#/components/responses/Conflict" } }
+    get: { tags: [Scanning], summary: "List batches (Scanning Operator)", parameters: [{ $ref: "#/components/parameters/page" }, { $ref: "#/components/parameters/pageSize" }, { name: examId, in: query, schema: { type: string } }, { name: status, in: query, schema: { type: string } }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/scanning/batches/{id}:
+    get: { tags: [Scanning], summary: "Upload status incl. missingSequences (used to resume)", security: [{ hubKey: [] }, { bearer: [] }], parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/scanning/batches/{id}/sheets/{sequence}:
+    put:
+      tags: [Scanning]
+      summary: Upload one sheet (idempotent per sequence; same image again = 200 duplicate, different image = 409)
+      security: [{ hubKey: [] }, { bearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/id" }, { name: sequence, in: path, required: true, schema: { type: integer, minimum: 1 } }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [rollNumber, responses, image]
+              properties:
+                rollNumber: { type: string }
+                responses: { type: string, description: JSON-encoded OmrResponses }
+                imageSha256: { type: string, description: optional end-to-end checksum (422 on mismatch) }
+                image: { type: string, format: binary, description: PNG/JPEG/TIFF up to 5 MB; corrupt images are kept for manual review }
+      responses: { "201": { description: Stored }, "200": { description: Duplicate }, "409": { $ref: "#/components/responses/Conflict" }, "422": { description: Checksum mismatch } }
+  /api/scanning/batches/{id}/complete:
+    post: { tags: [Scanning], summary: "Complete (all sheets required) - validates each sheet and releases accepted ones to scoring once", security: [{ hubKey: [] }, { bearer: [] }], parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { $ref: "#/components/responses/OK" }, "409": { description: "Incomplete (details.missingSequences)" } } }
+  /api/scanning/sheets/{id}:
+    get: { tags: [Scanning], summary: "Sheet with image metadata and reviews", parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/scanning/reviews:
+    get: { tags: [Scanning], summary: "Manual review queue", parameters: [{ name: status, in: query, schema: { type: string, enum: [OPEN, APPROVED, REJECTED] } }, { name: reason, in: query, schema: { type: string, enum: [CORRUPT_IMAGE, ATTENDANCE_MISMATCH, DUPLICATE_ROLL_NUMBER] } }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/scanning/reviews/{id}/resolve:
+    post:
+      tags: [Scanning]
+      summary: Approve (optionally correcting roll number / responses) or reject
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [decision], properties: { decision: { type: string, enum: [APPROVE, REJECT] }, rollNumber: { type: string }, responses: { $ref: "#/components/schemas/OmrResponses" }, notes: { type: string } } } } } }
+      responses: { "200": { $ref: "#/components/responses/OK" }, "409": { $ref: "#/components/responses/Conflict" } }
+  /api/scanning/attendance:
+    post:
+      tags: [Scanning]
+      summary: Mark attendance (Centre Manager - own centre)
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [examId, shiftId, centreCode, records], properties: { examId: { type: string }, shiftId: { type: string }, centreCode: { type: string }, records: { type: array, items: { type: object, properties: { rollNumber: { type: string }, status: { type: string, enum: [PRESENT, ABSENT] } } } } } } } } }
+      responses: { "200": { $ref: "#/components/responses/OK" }, "403": { $ref: "#/components/responses/Forbidden" } }
+  /api/scanning/attendance/summary:
+    get: { tags: [Scanning], summary: "Attendance counts per centre", parameters: [{ name: examId, in: query, required: true, schema: { type: string } }, { name: shiftId, in: query, required: true, schema: { type: string } }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+
+  # ───────────────────────────── scoring-service ─────────────────────────────
+  /api/scoring/answer-keys:
+    post:
+      tags: [Scoring]
+      summary: Publish a new numbered key version (Evaluator). FINAL supersedes the previous final and (re-)scores the shift
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [examId, shiftId, status, questions], properties: { examId: { type: string }, shiftId: { type: string }, status: { type: string, enum: [DRAFT, PROVISIONAL, FINAL] }, reason: { type: string }, questions: { type: array, items: { $ref: "#/components/schemas/Question" } } } } } } }
+      responses: { "201": { $ref: "#/components/responses/Created" } }
+    get: { tags: [Scoring], summary: "Key versions (candidates do not see drafts)", parameters: [{ name: examId, in: query, schema: { type: string } }, { name: shiftId, in: query, schema: { type: string } }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/scoring/answer-keys/{id}:
+    get: { tags: [Scoring], summary: "Key version with questions", parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/scoring/objections:
+    post:
+      tags: [Scoring]
+      summary: Object to a PROVISIONAL key (candidate). A fee payment is created; the objection is reviewed after payment
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [answerKeyVersionId, questionNumber, claimedOptions, justification], properties: { answerKeyVersionId: { type: string }, questionNumber: { type: integer }, claimedOptions: { type: array, items: { $ref: "#/components/schemas/Option" } }, justification: { type: string, minLength: 10 } } } } } }
+      responses: { "201": { $ref: "#/components/responses/Created" }, "409": { $ref: "#/components/responses/Conflict" } }
+    get: { tags: [Scoring], summary: "Objections (Evaluator)", parameters: [{ name: status, in: query, schema: { type: string } }, { name: answerKeyVersionId, in: query, schema: { type: string } }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/scoring/objections/me:
+    get: { tags: [Scoring], summary: "Own objections", responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/scoring/objections/{id}/review:
+    post:
+      tags: [Scoring]
+      summary: Decide once (UPHELD triggers exactly one fee refund)
+      parameters: [{ $ref: "#/components/parameters/id" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [decision, remarks], properties: { decision: { type: string, enum: [UPHELD, REJECTED] }, remarks: { type: string } } } } } }
+      responses: { "200": { $ref: "#/components/responses/OK" }, "409": { $ref: "#/components/responses/Conflict" } }
+  /api/scoring/jobs:
+    post: { tags: [Scoring], summary: "Request a re-score of a shift against its current FINAL key", requestBody: { required: true, content: { application/json: { schema: { type: object, required: [examId, shiftId], properties: { examId: { type: string }, shiftId: { type: string } } } } } }, responses: { "201": { $ref: "#/components/responses/Created" } } }
+    get: { tags: [Scoring], summary: "Scoring jobs", parameters: [{ $ref: "#/components/parameters/page" }, { $ref: "#/components/parameters/pageSize" }, { name: examId, in: query, schema: { type: string } }, { name: status, in: query, schema: { type: string } }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/scoring/scores:
+    get: { tags: [Scoring], summary: "Current scores", parameters: [{ name: examId, in: query, required: true, schema: { type: string } }, { name: shiftId, in: query, schema: { type: string } }, { name: rollNumber, in: query, schema: { type: string } }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/scoring/scores/sheets/{answerSheetId}:
+    get: { tags: [Scoring], summary: "Score history of one sheet across key versions", parameters: [{ name: answerSheetId, in: path, required: true, schema: { type: string } }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+
+  # ───────────────────────────── result-service ─────────────────────────────
+  /api/results/me:
+    get: { tags: [Results], summary: "Own result - only from a PUBLISHED revision", parameters: [{ name: examId, in: query, required: true, schema: { type: string } }], responses: { "200": { description: "{ published: false } before release" } } }
+  /api/results/exams/{examId}/raw-marks:
+    get: { tags: [Results], summary: "Raw marks (Result Officer)", parameters: [{ $ref: "#/components/parameters/examId" }, { $ref: "#/components/parameters/page" }, { $ref: "#/components/parameters/pageSize" }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/results/exams/{examId}/shift-statistics:
+    get: { tags: [Results], summary: "Live per-shift count / mean / sd / min / max", parameters: [{ $ref: "#/components/parameters/examId" }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/results/exams/{examId}/revisions:
+    post: { tags: [Results], summary: "Build a new immutable revision (normalise -> rank -> merit lists); 409 if nothing changed", parameters: [{ $ref: "#/components/parameters/examId" }], requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Reason" } } } }, responses: { "201": { $ref: "#/components/responses/Created" }, "409": { $ref: "#/components/responses/Conflict" } } }
+  /api/results/revisions:
+    get: { tags: [Results], summary: "Revisions of an exam", parameters: [{ name: examId, in: query, required: true, schema: { type: string } }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/results/revisions/{id}:
+    get: { tags: [Results], summary: "Revision with normalisation parameters and merit lists", parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/results/revisions/{id}/ranks:
+    get: { tags: [Results], summary: "Ranks of a revision", parameters: [{ $ref: "#/components/parameters/id" }, { $ref: "#/components/parameters/page" }, { $ref: "#/components/parameters/pageSize" }, { name: category, in: query, schema: { $ref: "#/components/schemas/Category" } }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/results/revisions/{id}/schedule:
+    post: { tags: [Results], summary: "Schedule release (latest revision only). Published by the scheduler at releaseAt", parameters: [{ $ref: "#/components/parameters/id" }], requestBody: { required: true, content: { application/json: { schema: { type: object, required: [releaseAt], properties: { releaseAt: { type: string, format: date-time } } } } } }, responses: { "200": { $ref: "#/components/responses/OK" }, "409": { $ref: "#/components/responses/Conflict" } } }
+
+  # ───────────────────────────── notification-service ─────────────────────────────
+  /api/notifications/delivery-receipts:
+    post:
+      tags: [Notifications]
+      summary: Delivery receipt from the SMS / WhatsApp vendor (signed, de-duplicated by messageId)
+      security: [{ vendorSignature: [] }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [messageId, status, channel], properties: { messageId: { type: string }, reference: { type: string, description: our attempt id }, status: { type: string, enum: [DELIVERED, FAILED] }, channel: { type: string, enum: [SMS, WHATSAPP] } } } } } }
+      responses: { "200": { $ref: "#/components/responses/OK" } }
+  /api/notifications/me:
+    get: { tags: [Notifications], summary: "Own notifications", responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/notifications/templates:
+    get: { tags: [Notifications], summary: "Templates", responses: { "200": { $ref: "#/components/responses/OK" } } }
+    post: { tags: [Notifications], summary: "Create template ({{variable}} placeholders)", requestBody: { required: true, content: { application/json: { schema: { type: object, required: [code, body], properties: { code: { type: string }, body: { type: string } } } } } }, responses: { "201": { $ref: "#/components/responses/Created" } } }
+  /api/notifications/templates/{code}:
+    patch: { tags: [Notifications], summary: "Edit template (version is incremented)", parameters: [{ name: code, in: path, required: true, schema: { type: string } }], requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { body: { type: string }, isActive: { type: boolean } } } } } }, responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/notifications/campaigns:
+    post: { tags: [Notifications], summary: "Campaign to all (or listed) candidates; re-running the same campaign name sends nothing twice", requestBody: { required: true, content: { application/json: { schema: { type: object, required: [name, templateCode], properties: { name: { type: string }, templateCode: { type: string }, variables: { type: object }, candidateIds: { type: array, items: { type: string } } } } } } }, responses: { "201": { $ref: "#/components/responses/Created" } } }
+  /api/notifications/campaigns/{name}/stats:
+    get: { tags: [Notifications], summary: "Delivery counts by status and channel", parameters: [{ name: name, in: path, required: true, schema: { type: string } }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/notifications/failed:
+    get: { tags: [Notifications], summary: "Failed queue", parameters: [{ $ref: "#/components/parameters/page" }, { $ref: "#/components/parameters/pageSize" }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/notifications/failed/retry:
+    post: { tags: [Notifications], summary: "Requeue the whole failed queue", responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/notifications/{id}/retry:
+    post: { tags: [Notifications], summary: "Requeue one failed notification", parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { $ref: "#/components/responses/OK" }, "409": { $ref: "#/components/responses/Conflict" } } }
+  /api/notifications:
+    get: { tags: [Notifications], summary: "Notifications with send attempts", parameters: [{ $ref: "#/components/parameters/page" }, { $ref: "#/components/parameters/pageSize" }, { name: status, in: query, schema: { type: string } }, { name: campaign, in: query, schema: { type: string } }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+
+  # ───────────────────────────── department-service ─────────────────────────────
+  /api/departments:
+    post: { tags: [Departments], summary: "Register a department (Super Admin); returns the webhook secret once", requestBody: { required: true, content: { application/json: { schema: { type: object, required: [code, name, contactEmail], properties: { code: { type: string }, name: { type: string }, contactEmail: { type: string }, webhookUrl: { type: string, format: uri } } } } } }, responses: { "201": { $ref: "#/components/responses/Created" } } }
+    get: { tags: [Departments], summary: "List departments (Super Admin)", responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/departments/me:
+    get: { tags: [Departments], summary: "The officer's own department", responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/departments/{id}:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    get: { tags: [Departments], summary: "Department profile (own department only)", responses: { "200": { $ref: "#/components/responses/OK" }, "403": { $ref: "#/components/responses/Forbidden" } } }
+    patch: { tags: [Departments], summary: "Update profile", requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { name: { type: string }, contactEmail: { type: string }, isActive: { type: boolean } } } } } }, responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/departments/{id}/webhooks:
+    post: { tags: [Departments], summary: "Add a webhook endpoint (secret returned once)", parameters: [{ $ref: "#/components/parameters/id" }], requestBody: { required: true, content: { application/json: { schema: { type: object, required: [url], properties: { url: { type: string, format: uri } } } } } }, responses: { "201": { $ref: "#/components/responses/Created" } } }
+  /api/departments/{id}/posts:
+    parameters: [{ $ref: "#/components/parameters/id" }]
+    post: { tags: [Departments], summary: "Create a recruitment post with vacancies per category", requestBody: { required: true, content: { application/json: { schema: { type: object, required: [examId, code, title, vacancies], properties: { examId: { type: string }, code: { type: string }, title: { type: string }, vacancies: { $ref: "#/components/schemas/Vacancies" }, priority: { type: integer } } } } } }, responses: { "201": { $ref: "#/components/responses/Created" } } }
+    get: { tags: [Departments], summary: "Posts", responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/departments/posts/{postId}:
+    patch: { tags: [Departments], summary: "Vacancy management (applies from the next result revision)", parameters: [{ name: postId, in: path, required: true, schema: { type: string, format: uuid } }], requestBody: { required: true, content: { application/json: { schema: { type: object, properties: { title: { type: string }, vacancies: { $ref: "#/components/schemas/Vacancies" }, priority: { type: integer } } } } } }, responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/departments/{id}/selections:
+    get: { tags: [Departments], summary: "Selected candidates (latest revision unless ?revision=n)", parameters: [{ $ref: "#/components/parameters/id" }, { name: revision, in: query, schema: { type: integer } }], responses: { "200": { $ref: "#/components/responses/OK" }, "403": { $ref: "#/components/responses/Forbidden" } } }
+  /api/departments/{id}/deliveries:
+    get: { tags: [Departments], summary: "Webhook delivery log", parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+  /api/departments/deliveries/{id}/retry:
+    post: { tags: [Departments], summary: "Retry a delivery now", parameters: [{ $ref: "#/components/parameters/id" }], responses: { "200": { $ref: "#/components/responses/OK" } } }
+
+webhooks:
+  departmentSelectionUpdated:
+    post:
+      summary: Sent by ParikshaHub to each department webhook after result publication or revision
+      description: |
+        Headers: `X-ParikshaHub-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, "<t>.<raw body>")>`
+        and `X-ParikshaHub-Delivery: <deliveryId>` (the same id is reused on retries - de-duplicate on it).
+        Reject timestamps older than 5 minutes. Answer 2xx to acknowledge; anything else is retried
+        with exponential backoff (up to 8 attempts), then shown as FAILED in the delivery log.
+        Only the receiving department's own posts are included.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                deliveryId: { type: string }
+                eventType: { const: selection.updated }
+                sentAt: { type: string, format: date-time }
+                data:
+                  type: object
+                  properties:
+                    examId: { type: string }
+                    resultRevision: { type: integer }
+                    previousRevision: { type: [integer, "null"] }
+                    isRevision: { type: boolean }
+                    posts:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          postCode: { type: string }
+                          title: { type: string }
+                          vacancies: { $ref: "#/components/schemas/Vacancies" }
+                          selected: { type: array, items: { type: object, properties: { rollNumber: { type: string }, candidateName: { type: string }, category: { type: string }, overallRank: { type: integer }, selectedAgainst: { type: string } } } }
+                          changes: { type: object, description: revisions only, properties: { added: { type: array, items: { type: string } }, removed: { type: array, items: { type: string } } } }
+      responses:
+        "200": { description: Acknowledged }
