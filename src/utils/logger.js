@@ -1,7 +1,7 @@
 // Minimal structured JSON logger.
 const { getContext } = require("./requestContext");
 
-const SECRET_ENV_KEYS = /(?:SECRET|PASSWORD|TOKEN|ACCESS_KEY|DATABASE_URL|API_KEY)/i;
+const SECRET_ENV_KEYS = /(?:SECRET|PASSWORD|TOKEN|ACCESS_KEY|ROLE_KEY|DATABASE_URL|API_KEY)/i;
 function redact(value) {
   if (typeof value !== "string") return value;
   let safe = value.replace(/Bearer\s+[^\s,]+/gi, "Bearer [REDACTED]");

@@ -33,7 +33,7 @@ test("valid candidate photo is stored and its profile metadata is returned", asy
   let stored;
   await withMocks([
     [prisma.candidate, "findUnique", async () => ({ id: "candidate-1" })],
-    [storage, "putObject", async (key, buffer, mime) => { stored = { key, buffer, mime }; }],
+    [storage, "putObject", async (key, buffer, mime) => { stored = { key, buffer, mime }; return key; }],
     [prisma, "$transaction", transactionStub()],
   ], async () => {
     const result = await candidateService.uploadPhoto("candidate-1", { buffer: png, size: png.length, detectedMime: "image/png" });

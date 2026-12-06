@@ -32,8 +32,8 @@ async function generateCardVersion(job, { workerId }) {
 
   const token = qrToken.sign({ cardId: card.id, version: job.version, rollNumber: card.rollNumber });
   const pdf = await renderAdmitCard({ details: job.details, version: job.version, qrToken: token, photo: await loadPhoto(job.details.candidate.photoKey) });
-  const pdfKey = `admit-cards/${card.examId}/${card.rollNumber}/v${job.version}.pdf`;
-  await storage.putObject(pdfKey, pdf, "application/pdf");
+  const logicalPdfKey = `admit-cards/${card.examId}/${card.rollNumber}/v${job.version}.pdf`;
+  const pdfKey = await storage.putObject(logicalPdfKey, pdf, "application/pdf");
 
   await prisma.$transaction(async (tx) => {
     const done = await tx.admitCardVersion.updateMany({

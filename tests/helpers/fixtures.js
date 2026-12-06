@@ -72,8 +72,7 @@ async function createEligibleCandidates(examId, count, { seed = 7, groundFloorEv
 }
 
 async function storePhoto(key = "candidates/test/photo.png") {
-  await storage.putObject(key, solidPng(60, 75, [210, 190, 170]), "image/png");
-  return key;
+  return storage.putObject(key, solidPng(60, 75, [210, 190, 170]), "image/png");
 }
 
 module.exports = { createExam, createEligibleCandidates, storePhoto, DISTRICTS };

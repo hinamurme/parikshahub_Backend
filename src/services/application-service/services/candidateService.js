@@ -42,8 +42,9 @@ async function saveAddress(candidateId, address) {
 async function storeFile(candidateId, name, file) {
   const hash = sha256(file.buffer);
   const key = `candidates/${candidateId}/${name}-${hash.slice(0, 16)}.${EXTENSIONS[file.detectedMime]}`;
+  let storageKey;
   try {
-    await storage.putObject(key, file.buffer, file.detectedMime);
+    storageKey = await storage.putObject(key, file.buffer, file.detectedMime);
   } catch (error) {
     logger.error("candidate file storage failed", {
       errorName: error.name,
@@ -54,7 +55,7 @@ async function storeFile(candidateId, name, file) {
     });
     throw new AppError(503, "File storage is temporarily unavailable", "STORAGE_UNAVAILABLE");
   }
-  return { storageKey: key, sha256: hash, mimeType: file.detectedMime, sizeBytes: file.size };
+  return { storageKey, sha256: hash, mimeType: file.detectedMime, sizeBytes: file.size };
 }
 
 // The file goes to object storage first; the photo row and the

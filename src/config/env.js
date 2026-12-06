@@ -29,7 +29,7 @@ const config = {
   eventTransport: env.EVENT_TRANSPORT || "rabbitmq",
 
   storage: {
-    driver: env.STORAGE_DRIVER || "minio", // "minio" or "local"
+    driver: env.STORAGE_DRIVER || "minio", // "minio", "supabase" or "local"
     localDir: env.STORAGE_LOCAL_DIR || path.join(__dirname, "../../.storage"),
     endPoint: env.MINIO_ENDPOINT || "localhost",
     port: int(env.MINIO_PORT, 9000),

@@ -77,7 +77,7 @@ async function uploadSheet(batchId, hubId, sequence, { rollNumber, responses, im
 
   const corrupt = isCorruptImage(file.buffer);
   const storageKey = `scans/${batchId}/${String(sequence).padStart(5, "0")}-${hash.slice(0, 12)}.${corrupt ? "bin" : EXTENSIONS[file.detectedMime]}`;
-  await storage.putObject(storageKey, file.buffer, corrupt ? "application/octet-stream" : file.detectedMime);
+  const storedKey = await storage.putObject(storageKey, file.buffer, corrupt ? "application/octet-stream" : file.detectedMime);
 
   try {
     const sheet = await prisma.answerSheet.create({
@@ -88,7 +88,7 @@ async function uploadSheet(batchId, hubId, sequence, { rollNumber, responses, im
         shiftId: batch.shiftId,
         rollNumber,
         responses,
-        image: { create: { storageKey, sha256: hash, mimeType: file.detectedMime || "unknown", sizeBytes: file.size, isCorrupt: corrupt } },
+        image: { create: { storageKey: storedKey, sha256: hash, mimeType: file.detectedMime || "unknown", sizeBytes: file.size, isCorrupt: corrupt } },
       },
     });
     return { sheetId: sheet.id, sequence, duplicate: false, corruptImage: corrupt };
