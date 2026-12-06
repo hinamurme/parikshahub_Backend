@@ -29,6 +29,8 @@
     "sim:department": "node src/simulators/departmentSimulator.js",
     "db:migrate": "prisma migrate deploy",
     "db:seed": "node prisma/seed.js",
+    "db:seed:candidate-role": "node prisma/seedCandidateRole.js",
+    "db:verify:identity": "node scripts/verifyIdentity.js",
     "prisma:generate": "prisma generate",
     "test": "node --require ./tests/helpers/setup.js --test --test-concurrency=1 tests/",
     "test:unit": "node --require ./tests/helpers/setup.js --test tests/unit/ tests/ownership.test.js",
