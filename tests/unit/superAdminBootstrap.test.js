@@ -121,7 +121,8 @@ test("skips without writing when not configured, and reports missing variable na
 
 test("rejects weak or padded passwords and invalid contact details without logging them", async () => {
   const cases = [
-    [{ BOOTSTRAP_SUPER_ADMIN_PASSWORD: "Short#1" }, /16 characters/],
+    [{ BOOTSTRAP_SUPER_ADMIN_PASSWORD: "Short#1" }, /8 characters/],
+    [{ BOOTSTRAP_SUPER_ADMIN_PASSWORD: "password@123" }, /uppercase/],
     [{ BOOTSTRAP_SUPER_ADMIN_PASSWORD: `${PASSWORD} ` }, /whitespace/],
     [{ BOOTSTRAP_SUPER_ADMIN_PHONE: "+919876501234" }, /10-digit/],
     [{ BOOTSTRAP_SUPER_ADMIN_EMAIL: "not-an-email" }, /valid email/],
@@ -133,7 +134,7 @@ test("rejects weak or padded passwords and invalid contact details without loggi
     assert.equal(result.status, "invalid");
     assert.ok(result.problems.some((p) => expected.test(p)), `expected ${expected}`);
     assert.equal(db.state.users.length, 0);
-    assertNoSecrets(lines, ["Short#1", "+919876501234"]);
+    assertNoSecrets(lines, ["Short#1", "password@123", "+919876501234"]);
   }
 });
 
@@ -182,4 +183,15 @@ test("startup wrapper logs failures without secrets and never throws", async () 
   } finally {
     for (const key of Object.keys(ENV)) if (!(key in previous)) delete process.env[key];
   }
+});
+
+test("accepts a password that meets the standard staff policy (8+ chars, uppercase, digit)", async () => {
+  const db = createFakeIdentityDb();
+  const env = { ...ENV, BOOTSTRAP_SUPER_ADMIN_EMAIL: "admin@parikshahub.local", BOOTSTRAP_SUPER_ADMIN_PASSWORD: "Password@123" };
+  const { lines, logger } = captureLogger();
+  const result = await bootstrapSuperAdmin({ db, env, logger });
+  assert.equal(result.status, "created");
+  assert.equal(db.state.users[0].email, "admin@parikshahub.local");
+  assert.equal(await bcrypt.compare("Password@123", db.state.users[0].passwordHash), true);
+  assertNoSecrets(lines, ["Password@123", "admin@parikshahub.local"]);
 });

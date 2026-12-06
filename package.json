@@ -31,6 +31,7 @@
     "db:seed": "node prisma/seed.js",
     "db:seed:candidate-role": "node prisma/seedCandidateRole.js",
     "db:verify:identity": "node scripts/verifyIdentity.js",
+    "db:bootstrap:super-admin": "node scripts/bootstrapSuperAdmin.js",
     "prisma:generate": "prisma generate",
     "test": "node --require ./tests/helpers/setup.js --test --test-concurrency=1 tests/",
     "test:unit": "node --require ./tests/helpers/setup.js --test tests/unit/ tests/ownership.test.js",

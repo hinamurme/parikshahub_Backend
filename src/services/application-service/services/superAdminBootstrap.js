@@ -41,8 +41,9 @@ function readBootstrapConfig(env = process.env) {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email)) problems.push(`${ENV_KEYS.email} is not a valid email address`);
   if (!/^[6-9]\d{9}$/.test(values.phone)) problems.push(`${ENV_KEYS.phone} must be a 10-digit Indian mobile number without +91`);
   if (password !== password.trim()) problems.push(`${ENV_KEYS.password} must not start or end with whitespace`);
-  if (password.length < 16 || !/[A-Z]/.test(password) || !/\d/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
-    problems.push(`${ENV_KEYS.password} needs at least 16 characters with an uppercase letter, a digit and a symbol`);
+  // Same rule as every other staff password (validators/authValidators.js).
+  if (password.length < 8 || !/[A-Z]/.test(password) || !/\d/.test(password)) {
+    problems.push(`${ENV_KEYS.password} needs at least 8 characters with an uppercase letter and a digit`);
   }
   if (Buffer.byteLength(password) > 72) problems.push(`${ENV_KEYS.password} must be at most 72 bytes`);
   return { configured: true, partial: false, missing: [], problems, values };
