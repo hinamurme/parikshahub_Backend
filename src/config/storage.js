@@ -2,6 +2,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const Minio = require("minio");
+const WebSocket = require("ws");
 const { createClient } = require("@supabase/supabase-js");
 const config = require("./env");
 const logger = require("../utils/logger");
@@ -51,6 +52,8 @@ function createStorage({
       if (!url || !serviceRoleKey) throw new Error("SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required for Supabase Storage");
       supabaseClient = supabaseCreateClient(url, serviceRoleKey, {
         auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+        // Supabase Realtime needs an explicit WS implementation on Node 20.
+        realtime: { transport: WebSocket },
       });
     }
     return supabaseClient.storage.from(SUPABASE_BUCKET);

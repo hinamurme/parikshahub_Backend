@@ -4,6 +4,8 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { createStorage, MAX_FILE_BYTES } = require("../../src/config/storage");
+const { createClient } = require("@supabase/supabase-js");
+const WebSocket = require("ws");
 const logger = require("../../src/utils/logger");
 const { runWithContext } = require("../../src/utils/requestContext");
 
@@ -55,6 +57,14 @@ test("Supabase upload uses the private bucket and a random opaque path", async (
     assert.equal(calls.client.options.auth.persistSession, false);
     assert.equal(calls.client.key, "test-service-role-secret");
   });
+});
+
+test("Supabase client initializes on Node 20 with the explicit ws transport", () => {
+  const client = createClient("https://example.supabase.co", "test-service-role-secret", {
+    auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+    realtime: { transport: WebSocket },
+  });
+  assert.ok(client.storage);
 });
 
 test("Supabase download, delete and existence checks use private backend access", async () => {
