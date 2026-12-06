@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   description: |
     Government recruitment examination platform. Nine independent services sit
-    behind one gateway (`http://localhost:8080` in Docker, `http://localhost:4000`
+    behind one gateway (`http://localhost:8080` in Docker, `https://parikshahub-backend-1.onrender.com`
     for `npm start`). Each path prefix belongs to exactly one service.
 
     **Authentication** - `Authorization: Bearer <JWT>` from `POST /api/auth/login`.
@@ -25,7 +25,7 @@ info:
 servers:
   - url: http://localhost:8080
     description: Docker Compose gateway
-  - url: http://localhost:4000
+  - url: https://parikshahub-backend-1.onrender.com
     description: npm start (all services in one process)
 
 tags:

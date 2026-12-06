@@ -28,7 +28,7 @@ x-env: &env
   VENDOR_WEBHOOK_SECRET: dev-vendor-secret
   DEPARTMENT_WEBHOOK_SECRET: whsec_demo_department_secret
   EXPOSE_DEV_OTP: "true" # demo only: OTP is returned in the API response
-  CORS_ORIGIN: https://parikshahub-sage.vercel.app
+  CORS_ORIGIN: https://parikshahub-frontend.onrender.com
   BOOTSTRAP_SUPER_ADMIN_NAME: ${BOOTSTRAP_SUPER_ADMIN_NAME:-}
   BOOTSTRAP_SUPER_ADMIN_EMAIL: ${BOOTSTRAP_SUPER_ADMIN_EMAIL:-}
   BOOTSTRAP_SUPER_ADMIN_PHONE: ${BOOTSTRAP_SUPER_ADMIN_PHONE:-}

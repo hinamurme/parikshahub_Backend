@@ -14,7 +14,7 @@ const { getRedis } = require("./config/redis");
 const { authenticate } = require("./middlewares/authMiddleware");
 const { requirePermission } = require("./middlewares/roleMiddleware");
 
-const ALLOWED_ORIGIN = process.env.CORS_ORIGIN || "https://parikshahub-sage.vercel.app";
+const ALLOWED_ORIGIN = process.env.CORS_ORIGIN || "https://parikshahub-frontend.onrender.com";
 
 function cors(req, res, next) {
   res.setHeader("Access-Control-Allow-Origin", ALLOWED_ORIGIN);
