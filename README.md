@@ -196,3 +196,88 @@ Database tests deliver events in-process (`EVENT_TRANSPORT=inline`) through the 
 * Department webhook secrets are stored in plain text, because HMAC signing needs the raw secret. In production, store them in a secrets manager or encrypt the column.
 * `EXPOSE_DEV_OTP=true` (default outside production, and set in Docker for the demo) returns OTPs in API responses. Turn it off for any real deployment.
 * All services share one PostgreSQL database with separate schemas. Ownership is enforced by code review plus `tests/ownership.test.js`, not by database permissions; per-service database users with schema grants would be the next step.
+
+198 README.md
+events.md
+openapi.yaml
+# Copy to .env for running outside Docker (docker-compose.yml sets its own values).
+
+NODE_ENV=development
+# All-in-one dev server port (npm start). Individual services use the *_SERVICE_PORT values below.
+PORT=4000
+
+# PostgreSQL (one database, one schema per service)
+DATABASE_URL=postgresql://parikshahub:parikshahub@localhost:5432/parikshahub
+TEST_DATABASE_URL=postgresql://parikshahub:parikshahub@localhost:5432/parikshahub_test
+
+# Redis - leave empty to use an in-memory stand-in (single process only)
+REDIS_URL=redis://localhost:6379
+
+# Events: "rabbitmq" (default) or "inline" (in-process delivery, only for `npm start` all-in-one mode)
+EVENT_TRANSPORT=rabbitmq
+RABBITMQ_URL=amqp://parikshahub:parikshahub@localhost:5672
+
+# Object storage: "minio" or "local" (files under STORAGE_LOCAL_DIR)
+STORAGE_DRIVER=minio
+STORAGE_LOCAL_DIR=./.storage
+MINIO_ENDPOINT=localhost
+MINIO_PORT=9000
+MINIO_USE_SSL=false
+MINIO_ACCESS_KEY=parikshahub
+MINIO_SECRET_KEY=parikshahub-secret
+MINIO_BUCKET=parikshahub
+# Supabase Storage (STORAGE_DRIVER=supabase); keep the service-role key server-side.
+SUPABASE_URL=
+SUPABASE_SERVICE_ROLE_KEY=
+
+# Secrets - change these
+JWT_SECRET=change-me
+JWT_EXPIRES_IN=8h
+QR_SIGNING_SECRET=change-me-too
+# true returns the OTP in the API response (demo/testing only; never in production)
+EXPOSE_DEV_OTP=true
+CORS_ORIGIN=https://parikshahub-frontend.onrender.com
+
+# Service ports
+APPLICATION_SERVICE_PORT=4001
+PAYMENT_SERVICE_PORT=4002
+EXAM_SERVICE_PORT=4003
+ADMIT_CARD_SERVICE_PORT=4004
+SCANNING_SERVICE_PORT=4005
+SCORING_SERVICE_PORT=4006
+RESULT_SERVICE_PORT=4007
+NOTIFICATION_SERVICE_PORT=4008
+DEPARTMENT_SERVICE_PORT=4009
+
+# Payment gateway (simulator)
+PAYMENT_GATEWAY_URL=http://localhost:5001
+PAYMENT_GATEWAY_SECRET=dev-gateway-secret
+PAYMENT_CALLBACK_URL=http://localhost:4002/api/payments/callbacks/gateway
+PAYMENT_GATEWAY_TIMEOUT_MS=5000
+APPLICATION_FEE_PAISE=50000
+OBJECTION_FEE_PAISE=10000
+PAYMENT_RECONCILE_AFTER_SECONDS=60
+
+# SMS / WhatsApp vendors (simulators)
+SMS_VENDOR_URL=http://localhost:5002
+WHATSAPP_VENDOR_URL=http://localhost:5003
+NOTIFICATION_DLR_URL=http://localhost:4008/api/notifications/delivery-receipts
+VENDOR_WEBHOOK_SECRET=dev-vendor-secret
+SMS_RATE_PER_SECOND=100
+DELIVERY_RECEIPT_TIMEOUT_SECONDS=30
+
+# Department webhooks (simulator secret for the seeded demo departments)
+DEPARTMENT_WEBHOOK_SECRET=whsec_demo_department_secret
+
+# Workers
+WORKER_LEASE_SECONDS=60
+WORKER_POLL_MS=1000
+WORKER_CONCURRENCY=2
+# Simulator switch: probability (0..1) that a worker process crashes right after claiming a job
+SIMULATE_WORKER_CRASH_RATE=0
+
+
+BOOTSTRAP_SUPER_ADMIN_NAME=Hina Murme
+BOOTSTRAP_SUPER_ADMIN_EMAIL=admin@parikshahub.local
+BOOTSTRAP_SUPER_ADMIN_PHONE=9284042371
+BOOTSTRAP_SUPER_ADMIN_PASSWORD=Password@123
