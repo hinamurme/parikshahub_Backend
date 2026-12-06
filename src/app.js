@@ -78,6 +78,19 @@ function onShutdown(server, stops) {
   process.on("SIGINT", shutdown);
 }
 
+// Startup tasks (e.g. Super Admin bootstrap) must never stop the API.
+async function runStartupTasks(services) {
+  for (const service of services) {
+    for (const task of service.startup || []) {
+      try {
+        await task();
+      } catch (error) {
+        logger.error("startup task failed", { service: service.name, task: task.name, errorName: error.name, errorCode: error.code });
+      }
+    }
+  }
+}
+
 // Starts ONE service: HTTP API, its outbox relay, its event consumers and any
 // background loops (e.g. payment reconciliation, result release scheduler).
 async function startService(service) {
@@ -88,6 +101,7 @@ async function startService(service) {
   await startConsumers(service.name, service.consumers);
   for (const start of service.background || []) stops.push(start());
   onShutdown(server, stops);
+  await runStartupTasks([service]);
   return server;
 }
 
@@ -118,6 +132,7 @@ async function startAllInOne() {
     for (const start of service.background || []) stops.push(start());
   }
   onShutdown(server, stops);
+  await runStartupTasks(services);
 }
 
 // Exported before the main block: service files require this module.

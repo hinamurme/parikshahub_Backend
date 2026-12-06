@@ -1,5 +1,7 @@
 const config = require("../../config/env");
+const prisma = require("../../config/database");
 const { startService } = require("../../app");
+const { runSuperAdminBootstrap } = require("./services/superAdminBootstrap");
 
 const service = {
   name: "application-service",
@@ -11,6 +13,8 @@ const service = {
     ["/api/applications", require("./routes/applicationRoutes")],
   ],
   consumers: require("../../events/consumers/applicationConsumers"),
+  // One-off tasks run after the HTTP server starts (failures are logged only).
+  startup: [function superAdminBootstrap() { return runSuperAdminBootstrap(prisma); }],
 };
 
 if (require.main === module) startService(service);

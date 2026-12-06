@@ -50,7 +50,7 @@ EVENT_TRANSPORT=inline REDIS_URL= STORAGE_DRIVER=local npm start   # all service
 
 ### Demo logins (from the seed)
 
-Demo accounts are created only when `NODE_ENV` is not `production`. In production, the seed only creates RBAC reference data. To bootstrap the first administrator, set `BOOTSTRAP_SUPER_ADMIN_NAME`, `BOOTSTRAP_SUPER_ADMIN_EMAIL`, `BOOTSTRAP_SUPER_ADMIN_PHONE`, and `BOOTSTRAP_SUPER_ADMIN_PASSWORD` in the deployment environment before the migration/seed job. Use a unique 10-digit Indian mobile number and a password of at least 16 characters with an uppercase letter, digit, and symbol. The password is read from the environment and is never committed or printed.
+Demo accounts are created only when `NODE_ENV` is not `production`. In production, the seed only creates RBAC reference data. To bootstrap the first administrator, set `BOOTSTRAP_SUPER_ADMIN_NAME`, `BOOTSTRAP_SUPER_ADMIN_EMAIL`, `BOOTSTRAP_SUPER_ADMIN_PHONE`, and `BOOTSTRAP_SUPER_ADMIN_PASSWORD` in the deployment environment before the migration/seed job. Use a unique 10-digit Indian mobile number and a password of at least 16 characters with an uppercase letter, digit, and symbol. The password is read from the environment and is never committed or printed. The application service runs this bootstrap on every start (and `npm run db:seed` runs it too): it creates the account only if no user has that email or phone, never resets an existing password, and never promotes an existing non-admin account. Check the outcome in the logs (`super admin bootstrap: ...`) or with `npm run db:verify:identity`, which prints counts, user ids and a `passwordMatchesBootstrapEnv` true/false, never emails, phones or hashes.
 
 Password for all: `Password@123`
 

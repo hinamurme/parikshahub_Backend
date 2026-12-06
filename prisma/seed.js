@@ -15,6 +15,7 @@ const { seededHash, sha256 } = require("../src/utils/crypto");
 const authService = require("../src/services/application-service/services/authService");
 const candidateService = require("../src/services/application-service/services/candidateService");
 const applicationService = require("../src/services/application-service/services/applicationService");
+const { bootstrapSuperAdmin } = require("../src/services/application-service/services/superAdminBootstrap");
 
 const PASSWORD = "Password@123";
 const EXAM_CODE = "SSC-CGL-27";
@@ -119,40 +120,12 @@ async function seedCandidates(examId) {
   }
 }
 
-async function bootstrapProductionSuperAdmin() {
-  const name = process.env.BOOTSTRAP_SUPER_ADMIN_NAME;
-  const email = process.env.BOOTSTRAP_SUPER_ADMIN_EMAIL;
-  const phone = process.env.BOOTSTRAP_SUPER_ADMIN_PHONE;
-  const password = process.env.BOOTSTRAP_SUPER_ADMIN_PASSWORD;
-  if (![name, email, phone, password].every(Boolean)) return false;
-  if (password.length < 16 || !/[A-Z]/.test(password) || !/\d/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
-    throw new Error("Bootstrap Super Admin password must be at least 16 characters with uppercase, digit, and symbol");
-  }
-  if (!/^[6-9]\d{9}$/.test(phone) || !/^\S+@\S+\.\S+$/.test(email)) {
-    throw new Error("Bootstrap Super Admin email or phone is invalid");
-  }
-  const activeAdmins = await prisma.user.count({ where: { isActive: true, roles: { some: { role: { code: ROLES.SUPER_ADMIN, isActive: true } } } } });
-  if (activeAdmins) return true;
-  const role = await prisma.role.findFirst({ where: { code: ROLES.SUPER_ADMIN, isActive: true } });
-  if (!role) throw new Error("SUPER_ADMIN role is not seeded");
-  await prisma.user.create({
-    data: {
-      fullName: name,
-      email,
-      phone,
-      passwordHash: await bcrypt.hash(password, 12),
-      phoneVerifiedAt: new Date(),
-      roles: { create: { roleId: role.id } },
-    },
-  });
-  return true;
-}
-
 async function main() {
   await seedReferenceData(prisma);
   if (config.isProduction) {
-    await bootstrapProductionSuperAdmin();
-    console.log("Production RBAC reference data seeded; demo users and passwords were not created.");
+    const { status } = await bootstrapSuperAdmin({ db: prisma });
+    console.log(`Production RBAC reference data seeded; demo users and passwords were not created. Super Admin bootstrap: ${status}.`);
+    if (["incomplete", "invalid", "conflict", "role_inactive"].includes(status)) process.exitCode = 1;
     return;
   }
   if (await prisma.exam.findUnique({ where: { code: EXAM_CODE } })) {

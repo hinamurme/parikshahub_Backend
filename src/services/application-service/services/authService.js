@@ -74,9 +74,11 @@ async function registerCandidate(input) {
 }
 
 async function login({ login: identifier, password }) {
-  const failKey = `login-fail:${identifier}`;
+  const failKey = `login-fail:${identifier.toLowerCase()}`;
+  // Emails match case-insensitively, so "Admin@X.com" and "admin@x.com" are
+  // the same login for staff, candidates and the Super Admin alike.
   const user = await prisma.user.findFirst({
-    where: { OR: [{ phone: identifier }, { email: identifier }] },
+    where: { OR: [{ phone: identifier }, { email: { equals: identifier, mode: "insensitive" } }] },
     include: {
       roles: { where: { role: { isActive: true } }, include: { role: { include: { permissions: { include: { permission: true } } } } } },
       candidate: { select: { id: true } },
