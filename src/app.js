@@ -20,6 +20,7 @@ function cors(req, res, next) {
   res.setHeader("Access-Control-Allow-Origin", ALLOWED_ORIGIN);
   res.setHeader("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-Correlation-Id, X-Hub-Key, X-Active-Role");
   res.setHeader("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
+  res.setHeader("Access-Control-Expose-Headers", "X-Correlation-Id");
   if (req.method === "OPTIONS") return res.sendStatus(204);
   next();
 }
