@@ -9,8 +9,28 @@ const config = require("./env");
 let minioClient;
 let bucketReady = false;
 
+function assertProductionStorageConfigured() {
+  if (!config.isProduction) return;
+  const required = ["STORAGE_DRIVER"];
+  if (config.storage.driver === "minio") {
+    required.push("MINIO_ENDPOINT", "MINIO_PORT", "MINIO_USE_SSL", "MINIO_ACCESS_KEY", "MINIO_SECRET_KEY", "MINIO_BUCKET");
+  }
+  const missing = required.filter((name) => !process.env[name]?.trim());
+  if (missing.length) {
+    const error = new Error(`Production object storage configuration is missing: ${missing.join(", ")}`);
+    error.code = "STORAGE_CONFIGURATION_MISSING";
+    throw error;
+  }
+  if (!["minio", "local"].includes(config.storage.driver)) {
+    const error = new Error("Unsupported STORAGE_DRIVER; use minio or local");
+    error.code = "STORAGE_DRIVER_UNSUPPORTED";
+    throw error;
+  }
+}
+
 function minio() {
   if (!minioClient) {
+    assertProductionStorageConfigured();
     const { endPoint, port, useSSL, accessKey, secretKey } = config.storage;
     minioClient = new Minio.Client({ endPoint, port, useSSL, accessKey, secretKey });
   }
@@ -28,6 +48,7 @@ const localPath = (key) => path.join(config.storage.localDir, ...key.split("/"))
 
 async function putObject(key, buffer, contentType) {
   if (config.storage.driver === "local") {
+    assertProductionStorageConfigured();
     await fs.mkdir(path.dirname(localPath(key)), { recursive: true });
     await fs.writeFile(localPath(key), buffer);
     return key;

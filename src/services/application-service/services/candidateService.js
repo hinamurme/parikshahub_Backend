@@ -7,6 +7,8 @@ const { pageArgs } = require("../../../utils/validation");
 const { audit } = require("../../../utils/audit");
 const { EVENTS } = require("../../../events/eventTypes");
 const { publish } = require("./events");
+const logger = require("../../../utils/logger");
+const { AppError } = require("../../../utils/AppError");
 
 const EXTENSIONS = { "application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png" };
 
@@ -40,7 +42,18 @@ async function saveAddress(candidateId, address) {
 async function storeFile(candidateId, name, file) {
   const hash = sha256(file.buffer);
   const key = `candidates/${candidateId}/${name}-${hash.slice(0, 16)}.${EXTENSIONS[file.detectedMime]}`;
-  await storage.putObject(key, file.buffer, file.detectedMime);
+  try {
+    await storage.putObject(key, file.buffer, file.detectedMime);
+  } catch (error) {
+    logger.error("candidate file storage failed", {
+      errorName: error.name,
+      errorMessage: error.message,
+      stack: error.stack,
+      operation: "putObject",
+      fileKind: name,
+    });
+    throw new AppError(503, "File storage is temporarily unavailable", "STORAGE_UNAVAILABLE");
+  }
   return { storageKey: key, sha256: hash, mimeType: file.detectedMime, sizeBytes: file.size };
 }
 
@@ -48,6 +61,8 @@ async function storeFile(candidateId, name, file) {
 // candidate.photo.updated event then commit together (outbox), so an issued
 // admit card can never silently keep an old photo.
 async function uploadPhoto(candidateId, file) {
+  const candidate = await prisma.candidate.findUnique({ where: { id: candidateId }, select: { id: true } });
+  if (!candidate) throw notFound("Candidate");
   const stored = await storeFile(candidateId, "photo", file);
   const photo = await prisma.$transaction(async (tx) => {
     const previous = await tx.candidatePhoto.findUnique({ where: { candidateId } });
